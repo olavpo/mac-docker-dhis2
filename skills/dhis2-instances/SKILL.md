@@ -1,6 +1,6 @@
 ---
 name: dhis2-instances
-description: Create, reset, start/stop and delete disposable DHIS2 test instances on the host machine via the d2-broker HTTP API. Use whenever a task needs a live DHIS2 instance to test against — trying out metadata imports, indicators, apps, or API behavior — and no suitable instance is reachable, or the current test instance needs a clean state. Triggers on phrases like "spin up a DHIS2 instance", "test this on a clean DHIS2", "reset the test database", "I need DHIS2 2.42 to verify this". Only works when DHIS2_BROKER_URL and DHIS2_BROKER_TOKEN are set (typically inside an agent sandbox); if they are unset, this capability is unavailable — ask the user instead.
+description: Create, reset, start/stop and delete disposable DHIS2 test instances on the host machine via the d2-broker HTTP API. Use whenever a task needs a live DHIS2 instance to test against — trying out metadata imports, indicators, apps, or API behavior — and no suitable instance is reachable, or the current test instance needs a clean state. Triggers on phrases like "spin up a DHIS2 instance", "test this on a clean DHIS2", "reset the test database", "I need DHIS2 2.42 to verify this". Works when the dhis2-instances MCP tools are available (host sessions) or when DHIS2_BROKER_URL and DHIS2_BROKER_TOKEN are set (agent sandbox); if neither, this capability is unavailable — ask the user instead.
 ---
 
 # DHIS2 test instances via d2-broker
@@ -8,7 +8,9 @@ description: Create, reset, start/stop and delete disposable DHIS2 test instance
 The host machine runs `d2-broker`, an HTTP API for managing DHIS2 Docker
 instances. You can request disposable test instances without host access.
 
-**Connection** (both env vars must be set, otherwise stop and ask the user):
+**MCP first.** If the `dhis2-instances` MCP tools are available (`list_instances`, `create_instance`, `wait_for_job`, …), use them to manage instances instead of curl; they call the same broker with the agent token. This is the normal case in a host Claude Code session, where the Bash sandbox blocks loopback and the env vars below are unset. Reaching the instance's own API from Bash on the host still needs loopback allowed in the sandbox.
+
+**Connection without MCP** (both env vars must be set, otherwise stop and ask the user):
 
 ```bash
 curl -s -H "Authorization: Bearer $DHIS2_BROKER_TOKEN" "$DHIS2_BROKER_URL/instances"
@@ -309,10 +311,16 @@ curl -s -u local_admin:district http://dhis2-agent-mytest:8080/api/system/info
 - **The host port is not stable**: a re-created instance can come back on a
   different `http_port`. Only the dev-net name is a stable handle, so never
   hard-code a host port in setup docs or scripts.
-- **Never use `localhost_url` or any `localhost:<port>`** — those are the
-  ports the instance publishes to the *host*; from inside the sandbox,
-  nothing answers on localhost. (`localhost_url` is in the API response for
-  the user's benefit.)
+- **In the agent sandbox, never use `localhost_url` or any `localhost:<port>`** —
+  those are the ports the instance publishes to the *host*; from inside the
+  container, nothing answers on localhost.
+- **In a host session (Claude Code on the Mac, using the MCP tools), it is the
+  reverse:** `dhis2-*` dev-net names don't resolve, so use `localhost_url`
+  from `list_instances` or the job result. Read the port fresh each time
+  (the meta files in `_broker/meta/` hold no port). Bash reaches localhost
+  only when `sandbox.network.allowLocalBinding` is `true` in the user's
+  settings; "Operation not permitted" on connect means it is off — ask the
+  user rather than bypassing the sandbox.
 - If a DHIS2 instance is *not* broker-created and its name doesn't resolve,
   it probably isn't on dev-net: its host-published port may still be
   reachable on the Docker gateway IP — `ip route | awk '/default/ {print $3}'`,
