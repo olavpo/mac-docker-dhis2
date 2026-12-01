@@ -470,6 +470,32 @@ clear it), or after ~6900 s. It runs in the `analytics` lane: it never
 overlaps another analytics run (later ones queue behind it), but creates,
 restores, boots, stops and deletes on other instances proceed alongside it.
 
+### `GET /stats`
+
+CPU and memory use of each running instance, summed over its containers
+(tomcat, db, and doris when present), plus the capacity of the Docker VM.
+Stopped instances are absent. Agent scope: `agent-*` only.
+
+The call runs `docker stats --no-stream`, which samples for about two seconds.
+Poll it on its own timer, not together with `GET /instances`.
+
+```jsonc
+{
+  "cpus": 8,                       // CPUs available to Docker; null if Docker is unreachable
+  "mem_total_bytes": 20928081920,  // Docker VM memory; null if Docker is unreachable
+  "instances": [
+    {
+      "name": "demo",
+      "cpu_percent": 106.5,        // docker convention: 100 = one full core
+      "mem_bytes": 2596857183
+    }
+  ]
+}
+```
+
+To get a 0–1 load, divide `cpu_percent` by `cpus * 100`, and `mem_bytes` by
+`mem_total_bytes`.
+
 ### `GET /seeds`
 
 ```json

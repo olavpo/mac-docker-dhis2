@@ -453,6 +453,45 @@ class JobsToPrune(unittest.TestCase):
                          [f"j-{i:04d}" for i in range(2, 7)])
 
 
+class ParseSize(unittest.TestCase):
+    def test_units(self):
+        self.assertEqual(broker.parse_size("0B"), 0)
+        self.assertEqual(broker.parse_size("636.8MiB"), int(636.8 * 1024**2))
+        self.assertEqual(broker.parse_size("1.5GiB "), int(1.5 * 1024**3))
+        self.assertEqual(broker.parse_size("122kB"), 122000)
+        self.assertEqual(broker.parse_size("2GB"), 2 * 1000**3)
+
+    def test_garbage(self):
+        self.assertIsNone(broker.parse_size(""))
+        self.assertIsNone(broker.parse_size("lots"))
+        self.assertIsNone(broker.parse_size("3XB"))
+
+
+class ParseDockerStats(unittest.TestCase):
+    def row(self, name, cpu, mem):
+        return json.dumps({"Name": name, "CPUPerc": cpu,
+                           "MemUsage": f"{mem} / 19.49GiB"})
+
+    def test_sums_containers_per_instance(self):
+        out = "\n".join([
+            self.row("demo-tomcat-1", "106.5%", "1GiB"),
+            self.row("demo-db-1", "1.5%", "512MiB"),
+            self.row("demo-doris-1", "2%", "1GiB"),
+            self.row("my-db-x_tomcat_1", "0.5%", "1MiB"),
+            self.row("unrelated-db-1", "50%", "1GiB"),   # no instance dir
+            self.row("sbx-facility-hub", "9%", "1GiB"),  # not an instance
+            "not json",
+        ])
+        got = broker.parse_docker_stats(out, {"demo", "my-db-x"})
+        self.assertEqual([i["name"] for i in got], ["demo", "my-db-x"])
+        self.assertEqual(got[0]["cpu_percent"], 110.0)
+        self.assertEqual(got[0]["mem_bytes"], 2 * 1024**3 + 512 * 1024**2)
+        self.assertEqual(got[1]["mem_bytes"], 1024**2)
+
+    def test_empty(self):
+        self.assertEqual(broker.parse_docker_stats("", {"demo"}), [])
+
+
 class ParseHostPort(unittest.TestCase):
     def test_dual_stack(self):
         self.assertEqual(broker.parse_host_port("0.0.0.0:9010\n[::]:9010\n"), 9010)

@@ -271,6 +271,65 @@ def list_instances():
     return instances
 
 
+# --- Resource usage ----------------------------------------------------------
+
+_SIZE_UNITS = {"b": 1, "kb": 1000, "mb": 1000**2, "gb": 1000**3, "tb": 1000**4,
+               "kib": 1024, "mib": 1024**2, "gib": 1024**3, "tib": 1024**4}
+
+
+def parse_size(text):
+    """Bytes from a docker size string ('636.8MiB', '1.2GB', '0B'), or None."""
+    m = re.match(r"^\s*([\d.]+)\s*([A-Za-z]*)\s*$", text or "")
+    if not m:
+        return None
+    unit = _SIZE_UNITS.get((m.group(2) or "b").lower())
+    return int(float(m.group(1)) * unit) if unit else None
+
+
+def instance_of_container(container, known):
+    """Instance name for a <name>(-|_)(tomcat|db|doris)(-|_)N container whose
+    name is in `known`, else None."""
+    m = re.match(r"^(.+?)[-_](?:tomcat|db|doris)[-_]\d+$", container)
+    return m.group(1) if m and m.group(1) in known else None
+
+
+def parse_docker_stats(out, known):
+    """Sum `docker stats --format '{{json .}}'` lines per instance.
+    cpu_percent follows docker: 100 = one full core, so it can exceed 100."""
+    totals = {}
+    for line in out.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        inst = instance_of_container(row.get("Name", ""), known)
+        if not inst:
+            continue
+        cpu = float(row.get("CPUPerc", "0").rstrip("%") or 0)
+        mem = parse_size(row.get("MemUsage", "").split("/")[0]) or 0
+        t = totals.setdefault(inst, {"name": inst, "cpu_percent": 0.0,
+                                     "mem_bytes": 0})
+        t["cpu_percent"] = round(t["cpu_percent"] + cpu, 2)
+        t["mem_bytes"] += mem
+    return [totals[k] for k in sorted(totals)]
+
+
+def instance_stats():
+    """CPU and memory of running instances, plus the Docker VM's capacity.
+    `docker stats --no-stream` samples for about two seconds."""
+    known = set()
+    base = dhis2_base()
+    if base.is_dir():
+        known = {p.name for p in base.iterdir()
+                 if p.is_dir() and not p.name.startswith("_")
+                 and NAME_RE.match(p.name)}
+    info = run_out(["docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"]).split()
+    cpus, mem_total = (int(info[0]), int(info[1])) if len(info) == 2 else (None, None)
+    out = run_out(["docker", "stats", "--no-stream", "--format", "{{json .}}"])
+    return {"cpus": cpus, "mem_total_bytes": mem_total,
+            "instances": parse_docker_stats(out, known)}
+
+
 def cap_error(cap, existing):
     """Agent-cap refusal naming each instance with its status, running ones
     last, so a caller can pick a stopped one to delete without another
@@ -1212,6 +1271,12 @@ class Handler(BaseHTTPRequestHandler):
                     i["readiness"] = instance_readiness(i)
                     i["containers"] = instance_container_health(i)
             return self.send_json(200, {"instances": instances})
+        if parts == ["stats"]:
+            stats = instance_stats()
+            if scope == "agent":
+                stats["instances"] = [i for i in stats["instances"]
+                                      if i["name"].startswith(AGENT_PREFIX)]
+            return self.send_json(200, stats)
         if parts == ["seeds"]:
             return self.send_json(200, {"seeds_dir": str(seeds_dir()),
                                         "seeds": list_seeds(scope)})
