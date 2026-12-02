@@ -69,6 +69,24 @@ customisations. It reports which ones differ from the repo instead — run
 it is synced. Existing instances keep the compose file they were created with;
 only newly created instances read the templates.
 
+### Docker runtime
+
+The scripts work with any Docker runtime that provides `docker` and Docker
+Compose. They are used day to day with [Colima](https://github.com/abiosoft/colima)
+(`vz` VM type with `virtiofs` mounts and Rosetta), and work with Docker
+Desktop too. Where these docs say "Docker Desktop", the same applies to Colima.
+
+- Give the VM enough resources: one DHIS2 instance with its database needs
+  about 2–3 GB, and a Doris analytics database about 10 GB more. With Colima,
+  restart the VM to change its size: `colima stop`, then
+  `colima start --cpu <N> --memory <GiB>`.
+- The VM only sees the host folders it mounts. Colima mounts the home folder
+  by default, so keep `DHIS2_BASE` and any file you pass to a container
+  (seeds, WARs, backups) under your home folder. A file in `/tmp` or
+  `/private/tmp` mounts as an empty directory, without an error.
+- Containers reach services on the host at `host.docker.internal`, for
+  example the broker on port 9300 ([docs/broker.md](docs/broker.md)).
+
 ---
 
 ## Core Scripts (Short Version)
